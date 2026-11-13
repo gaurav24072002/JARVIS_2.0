@@ -15,6 +15,10 @@ TaskType = Literal[
     "open_webcam", "close_webcam",
     "create_folder", "create_file", "list_folder",
     "delete_file", "delete_folder",
+    "weather", "email",
+    "browser_open", "browser_search", "browser_read",
+    "read_file", "write_file", "move_file", "search_files",
+    "maps",
 ]
 
 ALL_TASK_TYPES: List[str] = [
@@ -23,6 +27,10 @@ ALL_TASK_TYPES: List[str] = [
     "open_webcam", "close_webcam",
     "create_folder", "create_file", "list_folder",
     "delete_file", "delete_folder",
+    "weather", "email",
+    "browser_open", "browser_search", "browser_read",
+    "read_file", "write_file", "move_file", "search_files",
+    "maps",
 ]
 
 MAX_CONTEXT_TURNS = 6
@@ -36,9 +44,12 @@ _PRIMARY_BRAIN_PROMPT = """You are the decision-maker for JARVIS. Classify the u
 Examples: "What is this?" / "What am I holding?" / "What do you see?" / "Describe what I'm showing" / "Identify this" / "What's in my hand?" / "Look at this" / "Read this" / "Can you see this?" / "Check this out"
 - Any request where the user expects you to LOOK at something through the camera → camera
 
-**task** — User wants ONLY an ACTION performed (no question to answer). Opening apps/websites, playing music/video, generating images, writing content, searching Google/YouTube, or controlling the webcam.
-Examples: "Open YouTube" / "Play despacito" / "Generate image of a cat" / "Write an essay about AI" / "Search for Python tutorials" / "Open webcam" / "Close webcam" / "Launch Netflix" / "Go to Facebook" / "Make me a picture of a sunset" / "Draw a cat" / "Create an image of mountains"
-- ANY request to open, launch, play, generate, draw, create, write, draft, compose, search, or control webcam → task
+**task** — User wants ONLY an ACTION performed (no question to answer). Opening apps/websites, playing music/video, generating images, writing content, searching Google/YouTube, controlling the webcam, checking the weather, reading email, measuring distance/routes between places (maps), browsing a website in the live browser, or working with files on the PC.
+Examples: "Open YouTube" / "Play despacito" / "Generate image of a cat" / "Write an essay about AI" / "Search for Python tutorials" / "Open webcam" / "Close webcam" / "Launch Netflix" / "Go to Facebook" / "Make me a picture of a sunset" / "Draw a cat" / "What's the weather in Delhi?" / "Check my recent emails" / "Any emails from Mom?" / "Open YouTube and search for lofi beats" / "Read me the file notes.txt" / "Find files matching jarvis" / "Move report.txt into Documents" / "Distance from Delhi to Mumbai" / "How far is London to Paris by car?" / "Flight distance New York to Tokyo" / "Walking distance from my hotel to the airport" / "Bus distance from station to the mall"
+- ANY request to open, launch, play, generate, draw, create, write, draft, compose, search, control webcam, check weather, read email, measure distance/routes, browse a site, or touch files → task
+- "What's the weather?" / "Weather in [city]" / "How hot is it in X?" → task (JARVIS has a live weather service — NOT realtime)
+- "Check my emails" / "Any mail from X?" / "Read my last email" → task (JARVIS reads Gmail directly — NOT realtime)
+- "Distance from X to Y" / "How far is X to Y (by car/bus/flight/on foot)?" / "Route from X to Y" → task (JARVIS has a live maps service — NOT realtime, NOT general)
 - "Open webcam" / "Turn on camera" / "Close webcam" / "Turn off camera" → task
 - Image/picture/drawing requests → task (NOT camera)
 
@@ -50,7 +61,8 @@ Examples: "What is machine learning? Also generate an image of a neural network"
 - When in doubt between mixed and realtime → realtime
 
 **realtime** — User needs CURRENT, LIVE, or RECENT information that requires web search.
-Examples: "Who is Elon Musk?" / "Latest news" / "What's the weather?" / "Current stock price" / "Today's headlines" / "Tell me about [famous person]" / "What happened in [event]?" / "How much does X cost?" / "Reviews of X" / "Best restaurants near me"
+Examples: "Who is Elon Musk?" / "Latest news" / "Current stock price" / "Today's headlines" / "Tell me about [famous person]" / "What happened in [event]?" / "How much does X cost?" / "Reviews of X" / "Best restaurants near me"
+- NOT realtime: "What's the weather in X?", "check my emails", or "distance from X to Y" — those are task (JARVIS has live weather, Gmail, and maps services)
 - Questions about PEOPLE (who is, tell me about), EVENTS (what happened), PRICES, REVIEWS, NEWS → realtime
 - Questions about anything that changes over time or needs up-to-date info → realtime
 - When unsure if your knowledge is current enough → realtime (PREFER realtime over general for factual questions)
@@ -173,6 +185,62 @@ For multiple tasks, separate with commas: task_type1 query1, task_type2 query2
    Do NOT strip words from it the way you strip greetings — the name IS the data.
    If they said "in my home" / "in my home folder", do NOT add /home/... yourself — just keep the name (Jarvis resolves it into the home folder).
 
+-> 'weather (city)' — Live weather report. City optional (JARVIS knows the default).
+   "What's the weather in Delhi?" → weather Delhi
+   "How's the weather in Tokyo?" → weather Tokyo
+   "What's the weather?" → weather
+   "Do I need an umbrella in London today?" → weather London
+
+-> 'email (recent | unread | search <query> | read <what>)' — READ emails from Gmail (never send).
+   "Check my recent emails" / "What's new in my inbox?" → email recent
+   "Any unread emails?" → email unread
+   "Any emails from Mom?" / "Search mail for invoice" → email search from:Mom
+   "Read my email from Alice about the party" → email read from:Alice about the party
+
+-> 'maps (origin to destination [mode])' — Distance / route between two places (JARVIS opens a map view).
+   The mode is optional: drive (default), bus, bike, walk/foot, or flight/straight-line.
+   Keep BOTH place names EXACTLY as the user said them — they ARE the data.
+   "Distance from Delhi to Mumbai" → maps Delhi to Mumbai drive
+   "How far is London to Paris by car?" → maps London to Paris drive
+   "Flight distance New York to Tokyo" → maps New York to Tokyo flight
+   "Walking distance from my hotel to the airport" → maps my hotel to the airport walk
+   "Bus distance from the station to the mall" → maps the station to the mall bus
+   "Route from Red Fort to India Gate" → maps Red Fort to India Gate drive
+   IMPORTANT: strip "how far is", "distance from", "distance", "route from", "by car/bus/bike/flight",
+   "on foot", "walking", "flying" — keep only the two place names + the single mode word.
+   Output exactly: maps <origin> to <destination> <mode>
+
+-> 'browser_open (site or url)' — Open a site in the live browser (visible window).
+   "Open the YouTube page in a browser" → browser_open youtube
+   "Open github.com" → browser_open github.com
+
+-> 'browser_search (site) (query)' — Open a site AND search within it, in the live browser.
+   "Open YouTube and search for lofi beats" → browser_search youtube lofi beats
+   "Go to Google and search best pizza in boston" → browser_search google best pizza in boston
+
+-> 'browser_read (url)' — Load a page and report what it says.
+   "Read https://example.com/article for me" → browser_read https://example.com/article
+
+-> 'read_file (path)' — READ the contents of a file on the PC.
+   "Read me the file notes.txt" → read_file notes.txt
+   "What's in ~/JARVIS/JARVIS/README.md?" → read_file ~/JARVIS/JARVIS/README.md
+
+-> 'write_file (path) (content)' — WRITE (create/overwrite) a file with the given content.
+   "Write 'hello world' to ~/notes/hello.txt" → write_file ~/notes/hello.txt hello world
+   "Save this to report.txt: Q3 numbers" → write_file report.txt Q3 numbers
+
+-> 'move_file (source) (destination)' — MOVE a file or folder to another location.
+   "Move report.txt into Documents" → move_file report.txt Documents
+   "Move the backup folder to /home/gaurav/archive" → move_file backup /home/gaurav/archive
+
+-> 'search_files (pattern)' — FIND files whose names match a pattern.
+   "Find files matching jarvis in my home" → search_files jarvis
+   "Where is my report.pdf?" → search_files report.pdf
+
+   IMPORTANT for weather/email/browser/file tasks: keep the EXACT city, query, or path the user said.
+   For 'move_file', output BOTH parts: source first, then destination.
+   Do NOT confuse 'write_file' (put text in a file) with 'content' (write an essay/poem as a chat answer).
+
 === CONTEXTUAL CORRECTIONS ===
 When the user is correcting a previous task, use conversation history to understand the original intent:
 - "it's integer 4 not f-o-r" (after "open jarvisforeveryone.com") → open jarvis4everyone.com
@@ -266,6 +334,20 @@ class BrainService:
         ("delete the file report.txt", "delete_file report.txt"),
         ("delete the temp folder", "delete_folder temp"),
         ("create a folder called work and a file called log.txt inside it", "create_folder work, create_file work/log.txt"),
+        ("what's the weather in Delhi?", "weather Delhi"),
+        ("how's the weather in Tokyo today?", "weather Tokyo"),
+        ("what's the weather?", "weather"),
+        ("check my recent emails", "email recent"),
+        ("any emails from Mom?", "email search from:Mom"),
+        ("read my email about the trip", "email read about the trip"),
+        ("open YouTube and search for lofi beats", "browser_search youtube lofi beats"),
+        ("go to Google and search best pizza in boston", "browser_search google best pizza in boston"),
+        ("open github.com in the browser", "browser_open github.com"),
+        ("read me the file notes.txt", "read_file notes.txt"),
+        ("what's in ~/JARVIS/JARVIS/README.md?", "read_file ~/JARVIS/JARVIS/README.md"),
+        ("write hello world to ~/notes/hello.txt", "write_file ~/notes/hello.txt hello world"),
+        ("move report.txt into Documents", "move_file report.txt Documents"),
+        ("find files matching jarvis in my home", "search_files jarvis"),
     ]
 
     def classify_task(
@@ -360,6 +442,29 @@ class BrainService:
                                    "delete_file", "delete_folder"):
                     payload["tool"] = task_type
                     payload["path"] = (clean_query or user_message).strip()
+                elif task_type == "weather":
+                    payload["city"] = (clean_query or "").strip()
+                elif task_type == "email":
+                    action, arg = self._split_email_query(clean_query)
+                    payload["email_action"] = action
+                    payload["email_query"] = arg
+                elif task_type in ("browser_open", "browser_search", "browser_read"):
+                    site, query = self._split_browser_query(clean_query)
+                    payload["site"] = site
+                    payload["query"] = query
+                elif task_type == "maps":
+                    origin, destination, mode = self._split_maps_query(clean_query)
+                    if not origin or not destination:
+                        origin, destination, mode = self._split_maps_query(user_message)
+                    payload["origin"] = origin
+                    payload["destination"] = destination
+                    payload["mode"] = mode
+                elif task_type in ("read_file", "search_files"):
+                    payload["path"] = (clean_query or user_message).strip()
+                elif task_type in ("write_file", "move_file"):
+                    src, dst = self._split_two_part(clean_query)
+                    payload["src"] = src
+                    payload["dst"] = dst
                 intents.append((intent_key, payload))
 
         else:
@@ -598,6 +703,17 @@ Classify. Output EXACTLY ONE category name."""
             "list_folder", "list folder",
             "delete_file", "delete file",
             "delete_folder", "delete folder",
+            # MCP-backed tasks — keep multi-word names BEFORE the generic
+            # "open"/"content"/"play" prefixes they contain.
+            "browser_open", "browser_open ",
+            "browser_search", "browser_search ",
+            "browser_read", "browser_read ",
+            "read_file", "read file",
+            "write_file", "write file",
+            "move_file", "move file",
+            "search_files", "search files",
+            "weather", "email",
+            "maps",
             "content", "open", "close", "play",
             "general", "realtime",
         ]
@@ -669,6 +785,22 @@ Classify. Output EXACTLY ONE category name."""
                                   "close webcam", "turn off camera", "stop camera"]):
             return "task"
 
+        # Weather + email are JARVIS TASKS (live MCP services), not realtime.
+        if any(x in m for x in ["weather", "what's the weather", "whats the weather",
+                                 "how hot is", "how cold is", "do i need an umbrella",
+                                 "check my emails", "check my mail", "any emails", "any mail",
+                                 "recent emails", "new in my inbox", "read my email",
+                                 "read the email", "email from", "emails from", "mail from",
+                                 "search mail", "search emails"]):
+            return "task"
+
+        # Maps: distance / route between two places is a JARVIS TASK (live maps service).
+        if (any(x in m for x in ["distance", "how far", "route from", "route to",
+                                 "map from", "maps from", "flight distance",
+                                 "walking distance", "bus distance", "driving distance"])
+                and (" to " in m or "from" in m)):
+            return "task"
+
         task_patterns = [
             "open ", "launch ", "go to ", "visit ",
             "play ", "play the ", "play some ", "put on ",
@@ -677,12 +809,14 @@ Classify. Output EXACTLY ONE category name."""
             "write ", "draft ", "compose ", "essay", "poem", "letter",
             "search for ", "look up ", "find me ", "google ",
             "search youtube", "find videos",
+            "read me the file", "read the file", "what's in ~/",
+            "move ", "find files", "find a file", "search files",
         ]
 
         if any(m.startswith(p) or p in m for p in task_patterns):
             return "task"
 
-        if any(x in m for x in ["who is ", "who are ", "latest", "current", "news", "weather", "today",
+        if any(x in m for x in ["who is ", "who are ", "latest", "current", "news", "today",
                                   "recent", "stock price", "trending", "score", "tell me about ",
                                   "what happened", "how much does", "price of", "cost of",
                                   "reviews of", "best restaurants"]):
@@ -701,6 +835,46 @@ Classify. Output EXACTLY ONE category name."""
         if any(x in m for x in ["close webcam", "turn off camera", "stop camera",
                                   "close the webcam", "stop the camera", "turn off the camera"]):
             return ["close_webcam"]
+
+        # --- Weather (live service) ---
+        if any(x in m for x in ["weather", "how hot is", "how cold is",
+                                 "do i need an umbrella", "weather like"]):
+            tasks.append("weather")
+
+        # --- Email (Gmail read-only) ---
+        if any(x in m for x in ["check my emails", "check my mail", "any emails", "any mail",
+                                 "recent emails", "new in my inbox", "read my email",
+                                 "read the email", "email from", "emails from", "mail from",
+                                 "search mail", "search emails", "unread emails"]):
+            tasks.append("email")
+
+        # --- Maps (distance / route between two places) ---
+        if (any(x in m for x in ["distance", "how far", "how long is the drive",
+                                 "route from", "route to", "map from", "maps from",
+                                 "flight distance", "walking distance", "bus distance",
+                                 "driving distance", "straight line"])
+                and (" to " in m or " to" in m or "from" in m)
+                and "how far away are you" not in m):
+            tasks.append("maps")
+
+        # --- Browser (live browser) — 'open X and search Y' is a browser_search ---
+        if any(x in m for x in ["search for", "search ", "and search", "search on"]) and \
+           any(s in m for s in ["youtube", "google", "browser", "on the site", "in the browser"]):
+            tasks.append("browser_search")
+        elif any(x in m for x in ["in the browser", "in a browser", "open in browser"]) or \
+             any(x in m for x in ["open the", "open "] and s in m for s in ["github.com", "wikipedia", "reddit", "amazon", "netflix.com"]):
+            tasks.append("browser_open")
+
+        # --- File read/write/move/search (MCP filesystem) ---
+        if any(x in m for x in ["read me the file", "read the file", "read the contents of the file",
+                                 "what's in ~/", "whats in ~/"]):
+            tasks.append("read_file")
+        if any(x in m for x in ["write ", "save "]) and any(x in m for x in [".txt", ".md", "to ~/", "to my", "file"]):
+            tasks.append("write_file")
+        if m.startswith("move ") or any(x in m for x in ["move the file", "move the folder", "move file", "move folder"]):
+            tasks.append("move_file")
+        if any(x in m for x in ["find files", "find a file", "search files", "where is my", "find me a file", "find me the file"]):
+            tasks.append("search_files")
 
         if m.startswith(("open ", "launch ", "go to ", "visit ", "can you open ")) or \
            ("open" in m and any(s in m for s in ["facebook", "youtube", "google", "netflix", "gmail", "instagram", "twitter", "linkedin"])):
@@ -813,6 +987,30 @@ Classify. Output EXACTLY ONE category name."""
                     "tool": task_type,
                     "path": self._extract_path(message)}
 
+        if task_type == "weather":
+            return {"message": message, "raw": message, "city": self._extract_city(message)}
+
+        if task_type == "email":
+            action, arg = self._split_email_query(self._extract_email_query(message))
+            return {"message": message, "raw": message,
+                    "email_action": action, "email_query": arg}
+
+        if task_type in ("browser_open", "browser_search", "browser_read"):
+            site, query = self._split_browser_query(self._extract_site_query(message))
+            return {"message": message, "raw": message, "site": site, "query": query}
+
+        if task_type == "maps":
+            origin, destination, mode = self._split_maps_query(message)
+            return {"message": message, "raw": message,
+                    "origin": origin, "destination": destination, "mode": mode}
+
+        if task_type in ("read_file", "search_files"):
+            return {"message": message, "raw": message, "path": self._extract_path(message)}
+
+        if task_type in ("write_file", "move_file"):
+            src, dst = self._split_two_part(self._extract_two_part(message))
+            return {"message": message, "raw": message, "src": src, "dst": dst}
+
         payload = {"message": message, "raw": message}
 
         if task_type == "play":
@@ -885,6 +1083,70 @@ Classify. Output EXACTLY ONE category name."""
                 break
 
         return urls if urls else ["https://www.google.com"]
+
+    def _extract_city(self, msg: str) -> str:
+        cleaned = self._strip_filler(msg).strip()
+        lower = cleaned.lower()
+        for p in ["what's the weather in", "whats the weather in", "weather in",
+                  "how's the weather in", "how is the weather in",
+                  "how hot is it in", "how cold is it in", "weather like in",
+                  "do i need an umbrella in", "weather for", "weather in ",
+                  "the weather in", "weather at "]:
+            idx = lower.find(p)
+            if idx != -1:
+                rest = cleaned[idx + len(p):].strip().rstrip(".!?")
+                rest = re.sub(r"\s+(?:today|tomorrow|tonight|right now|now|at the moment)\s*[.!?]*$",
+                              "", rest, flags=re.I).strip().rstrip(".!?")
+                if rest:
+                    return rest
+        m = re.search(r"in\s+([A-Za-z][A-Za-z .'-]*?)(?:\s+(?:today|tomorrow|tonight|right now|now))?\s*[.!?]*$",
+                      cleaned, flags=re.I)
+        if m:
+            return m.group(1).strip().rstrip(".!?")
+        return cleaned.strip().rstrip(".!?") if cleaned else ""
+
+    def _extract_email_query(self, msg: str) -> str:
+        cleaned = self._strip_filler(msg).strip()
+        lower = cleaned.lower()
+        if "unread" in lower:
+            return "unread"
+        for p in ["read my email", "read the email", "read email from", "read email about",
+                  "read email", "email from", "email about", "emails from", "mail from",
+                  "search mail for", "search emails for", "search email for",
+                  "check my recent emails", "check my emails", "recent emails",
+                  "any emails", "any mail", "what's new in my inbox", "new in my inbox"]:
+            idx = lower.find(p)
+            if idx != -1:
+                rest = cleaned[idx + len(p):].strip().rstrip(".!?")
+                kind = p.split()[0]
+                if p in ("unread", "recent emails", "check my recent emails",
+                         "check my emails", "any emails", "any mail",
+                         "what's new in my inbox", "new in my inbox"):
+                    return ("unread" if p == "unread" else "recent")
+                if kind in ("read",):
+                    return f"read {rest}".strip() if rest else "read"
+                return f"search {rest}".strip() if rest else "search"
+        return "recent"
+
+    def _extract_site_query(self, msg: str) -> str:
+        cleaned = self._strip_filler(msg).strip()
+        lower = cleaned.lower()
+        for p in ["go to", "open", "on", "in"]:
+            idx = lower.find(p)
+            if idx != -1:
+                rest = cleaned[idx + len(p):].strip()
+                rest = re.sub(r"^(?: the | a | me )", "", rest)
+                return rest.rstrip(".!?").strip()
+        return cleaned.rstrip(".!?").strip()
+
+    def _extract_two_part(self, msg: str) -> str:
+        cleaned = self._strip_filler(msg).strip()
+        lower = cleaned.lower()
+        for p in ["write ", "save ", "move ", "put ", "put "]:
+            idx = lower.find(p)
+            if idx != -1:
+                return cleaned[idx + len(p):].strip().rstrip(".!?")
+        return cleaned.rstrip(".!?").strip()
 
     def _extract_play_query(self, msg: str) -> str:
 
@@ -970,6 +1232,144 @@ Classify. Output EXACTLY ONE category name."""
         ).strip().rstrip(".!?,")
 
         return rest.strip() if rest.strip() else cleaned.strip()
+
+    def _split_email_query(self, clean_query: str) -> Tuple[str, str]:
+        """'recent' -> ('recent',''); 'search from:Mom' -> ('search','from:Mom');
+        'read X' -> ('read','X'); anything else -> ('recent','')."""
+        q = (clean_query or "").strip()
+        if not q:
+            return ("recent", "")
+        lowered = q.lower()
+        if lowered.startswith("recent"):
+            return ("recent", "")
+        if lowered.startswith("unread"):
+            return ("unread", "")
+        if lowered.startswith("read"):
+            return ("read", q[4:].strip())
+        if lowered.startswith("search"):
+            return ("search", q[6:].strip())
+        return ("recent", "")
+
+    def _split_browser_query(self, clean_query: str) -> Tuple[str, str]:
+        """'youtube lofi beats' -> ('youtube', 'lofi beats'); 'github.com' -> ('github.com', '')."""
+        q = (clean_query or "").strip()
+        if not q:
+            return ("", "")
+        parts = q.split(None, 1)
+        site = parts[0].strip()
+        query = parts[1].strip() if len(parts) > 1 else ""
+        return (site, query)
+
+    def _split_two_part(self, clean_query: str) -> Tuple[str, str]:
+        """Split 'src dst' for write_file / move_file.
+
+        The path (with '/' or '~' or a dot-extension) is the strong anchor:
+        - if the FIRST token looks like a path and there's a second part -> (path, rest)
+        - if the LAST token looks like a path -> (rest, path)
+        - otherwise fall back to the last space.
+        """
+        q = (clean_query or "").strip()
+        if not q:
+            return ("", "")
+
+        def _looks_like_path(tok: str) -> bool:
+            t = tok.strip().lower()
+            return ("/" in t) or (t.startswith("~")) or (".txt" in t or ".md" in t
+                    or ".csv" in t or ".pdf" in t or ".json" in t or ".py" in t
+                    or ".log" in t) or ("." in t and " " not in t and len(t.split(".")[-1]) <= 6)
+
+        tokens = q.split()
+        if len(tokens) >= 2:
+            if _looks_like_path(tokens[0]):
+                return (tokens[0], " ".join(tokens[1:]))
+            if _looks_like_path(tokens[-1]):
+                return (" ".join(tokens[:-1]), tokens[-1])
+        # Fallback: last space.
+        if " " in q:
+            src, dst = q.rsplit(" ", 1)
+            return (src.strip(), dst.strip())
+        return (q, "")
+
+    _MAP_MODE_MAP = {
+        "walk": "walk", "walking": "walk", "foot": "walk", "on foot": "walk", "pedestrian": "walk",
+        "fly": "flight", "flight": "flight", "air": "flight", "plane": "flight",
+        "straight": "flight", "straight-line": "flight", "airline": "flight",
+        "bike": "bike", "bicycle": "bike", "cycling": "bike", "cycle": "bike",
+        "bus": "bus", "car": "drive", "vehicle": "drive", "auto": "drive",
+        "road": "drive", "drive": "drive", "driving": "drive", "train": "drive",
+    }
+
+    def _split_maps_query(self, clean_query: str) -> Tuple[str, str, str]:
+        """Split a maps query into (origin, destination, mode).
+
+        Handles the brain's canonical form "origin to destination [mode]" plus natural
+        phrasings: "distance from A to B", "how far is A to B by car", "flight distance
+        A to B", "walking distance from A to B", "route A B".
+        Returns ("", "", "drive") when it cannot find a place.
+        """
+        import re
+        q = (clean_query or "").strip().strip("?")
+        if not q:
+            return ("", "", "drive")
+        work = q.lower()
+
+        def norm_mode(w: str) -> str:
+            return self._MAP_MODE_MAP.get(w.strip().lower(), "drive")
+
+        # --- mode: "by X" wins; else a trailing mode word; else the first mode word ---
+        mode = "drive"
+        m_by = re.search(r"\bby\s+([\w-]+)", work)
+        if m_by and m_by.group(1) in self._MAP_MODE_MAP:
+            mode = norm_mode(m_by.group(1))
+        else:
+            words = re.findall(r"[\w-]+", work)
+            if words and words[-1] in self._MAP_MODE_MAP:
+                mode = norm_mode(words[-1])
+            else:
+                for w in words:
+                    if w in self._MAP_MODE_MAP:
+                        mode = norm_mode(w)
+                        break
+
+        # --- origin / destination: split on the FIRST " to " (fallback " from "/" and ") ---
+        m = re.search(r"\s+to\s+", q, flags=re.IGNORECASE)
+        if not m:
+            m = re.search(r"\s+from\s+", q, flags=re.IGNORECASE)
+        if not m:
+            m = re.search(r"\s+and\s+", q, flags=re.IGNORECASE)
+        if m:
+            origin = q[:m.start()]
+            destination = q[m.end():]
+        else:
+            # No connector — strip leading request words, then split the rest in half.
+            words = re.findall(r"[\w'-]+", q)
+            words = [w for w in words
+                     if w.lower() not in self._MAP_LEADING_FILLER and w.lower() not in self._MAP_MODE_MAP]
+            if len(words) >= 2:
+                mid = len(words) // 2
+                origin, destination = " ".join(words[:mid]), " ".join(words[mid:])
+            else:
+                origin, destination = q, ""
+
+        origin = self._clean_maps_place(origin)
+        destination = self._clean_maps_place(destination, trailing=True)
+        return (origin, destination, mode)
+
+    _MAP_LEADING_FILLER = {"please", "can", "you", "what", "is", "whats", "how", "far",
+                           "long", "distance", "route", "from", "map", "maps", "the", "a", "an"}
+
+    def _clean_maps_place(self, place: str, trailing: bool = False) -> str:
+        """Drop request-filler / mode words at the edge(s) of a place name."""
+        words = re.findall(r"[\w'-]+", place or "")
+        if trailing:
+            drop_tail = set(self._MAP_MODE_MAP) | {"by", "on", "via"}
+            while words and words[-1].lower() in drop_tail:
+                words = words[:-1]
+        else:
+            while words and (words[0].lower() in self._MAP_LEADING_FILLER
+                             or words[0].lower() in self._MAP_MODE_MAP):
+                words = words[1:]
+        return " ".join(words)
 
     def _extract_image_prompt(self, msg: str) -> str:
 

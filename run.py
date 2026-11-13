@@ -151,11 +151,20 @@ if __name__ == "__main__":
         print("     For the mic to work over a LAN IP, run with HTTPS:  JARVIS_HTTPS=1 python run.py")
 
     try:
+        # reload=False on purpose: in this environment uvicorn's reload mode
+        # (multiprocessing spawn + inherited listen socket) accepts connections
+        # but never answers them, even though startup logs look clean. Direct
+        # runs work perfectly. Re-enable for dev with:
+        #   venv/bin/python -m uvicorn app.main:app --reload --port 8000
         uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
         port=8000,
-        reload=True,
+        reload=False,
+        # access_log off: the dashboard polls /health and /system/stats every
+        # few seconds; their steady 200s used to drown the log. The core's
+        # own middleware still logs failures and real requests.
+        access_log=False,
         **tls_kwargs
         )
 

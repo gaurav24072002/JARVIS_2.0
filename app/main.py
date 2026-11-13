@@ -4,7 +4,7 @@ truststore.inject_into_ssl()
 from pathlib import Path
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse, RedirectResponse, Response
+from fastapi.responses import StreamingResponse, RedirectResponse, Response, FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -12,10 +12,15 @@ from contextlib import asynccontextmanager
 import uvicorn
 import logging
 import json
+import os
 import time
 import re
 import base64
 import asyncio
+import platform
+import shutil
+import subprocess
+import psutil
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 import edge_tts
 import requests
@@ -38,6 +43,7 @@ from app.services.realtime_service import RealtimeLlmService
 from app.services.chat_service import ChatService
 from app.services.brain_service import BrainService
 from app.services.task_executor import TaskExecutor
+from app.services.mcp_client import McpClientManager
 from app.services.vision_service import VisionService
 from app.services.task_manager import TaskManager
 
@@ -55,11 +61,17 @@ logging.basicConfig(
     datefmt='%Y-%m-%d %H:%M:%S'
 )
 
+# Quiet the noisy HTTP-client loggers — they print a "200 OK" line for every
+# Ollama / upstream call and were drowning the log. Errors/warnings still show.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
 logger = logging.getLogger("J.A.R.V.I.S")
 vector_store_service: VectorStoreService = None
 llm_service: LlmService = None
 realtime_service: RealtimeLlmService = None
 brain_service: BrainService = None
+mcp_manager: McpClientManager = None
 task_executor: TaskExecutor = None
 task_manager: TaskManager = None
 vision_service: VisionService = None
@@ -86,7 +98,7 @@ def print_title():
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global vector_store_service, llm_service, realtime_service, brain_service
-    global task_executor, task_manager, vision_service, chat_service
+    global mcp_manager, task_executor, task_manager, vision_service, chat_service
 
     print_title()
     logger.info("=" * 60)
@@ -115,8 +127,19 @@ async def lifespan(app: FastAPI):
         logger.info("Initializing Brain service (local LLM query classification)...")
         brain_service = BrainService(llm_service=llm_service)
         logger.info("Brain service initialized successfully")
+        logger.info("Initializing MCP client manager (browser / filesystem / weather / gmail)...")
+        try:
+            mcp_manager = McpClientManager()
+        except Exception as exc:  # core must boot even if MCP wiring fails
+            mcp_manager = None
+            logger.warning("[MCP] Client manager unavailable: %s", exc)
+        for name, st in (mcp_manager.status() if mcp_manager else {}).items():
+            if st in ("ready", "offline"):
+                logger.info("[MCP] %-11s available (starts on first use)", name)
+            else:
+                logger.info("[MCP] %-11s %s", name, st)
         logger.info("Initializing Task executor...")
-        task_executor = TaskExecutor(llm_service=llm_service)
+        task_executor = TaskExecutor(llm_service=llm_service, mcp_manager=mcp_manager)
         logger.info("Task executor initialized successfully")
         logger.info("Initializing Background task manager...")
         task_manager = TaskManager(task_executor=task_executor)
@@ -201,11 +224,17 @@ app.add_middleware(
 )
 
 class TimingMiddleware(BaseHTTPMiddleware):
+    # The dashboard polls these every few seconds; their steady 200s would
+    # drown the log. Successful polls are skipped — failures still log.
+    QUIET_WHEN_OK = ("/health", "/system/stats")
+
     async def dispatch(self, request: Request, call_next):
         t0 = time.perf_counter()
         response = await call_next(request)
         elapsed = time.perf_counter() - t0
         path = request.url.path
+        if path in self.QUIET_WHEN_OK and 200 <= response.status_code < 300:
+            return response
         logger.info("[REQUEST] %s %s -> %s (%.3fs)", request.method, path, response.status_code, elapsed)
         return response
 
@@ -239,6 +268,7 @@ async def health():
             "llm_service": llm_service is not None,
             "realtime_service": realtime_service is not None,
             "brain_service": brain_service is not None,
+            "mcp": mcp_manager.status() if mcp_manager else {},
             "task_executor": task_executor is not None,
             "task_manager": task_manager is not None,
             "vision_service": vision_service is not None,
@@ -247,6 +277,120 @@ async def health():
     except Exception as e:
         logger.warning("[API /health] Error: %s", e)
         return {"status": "degraded", "error": str(e)}
+
+
+# ---------------- System telemetry (command-center dashboard) ----------------
+
+# Prime the CPU % counter so the first poll returns a real delta.
+psutil.cpu_percent(None)
+_net_prev = None  # (recv_bytes, monotonic_ts, sent_bytes)
+
+
+def _gpu_stats():
+    """GPU utilization via nvidia-smi; None when no NVIDIA GPU is present."""
+    exe = shutil.which("nvidia-smi")
+    if not exe:
+        return None
+    try:
+        out = subprocess.run(
+            [exe,
+             "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
+             "--format=csv,noheader"],
+            capture_output=True, text=True, timeout=2.5,
+        )
+        if out.returncode != 0:
+            return None
+
+        def _num(field: str) -> float | None:
+            """Leading number of a field like '0 %' / '30403 MiB' / '42.76 W'."""
+            m = re.match(r"[-+]?\d+(?:\.\d+)?", field.strip())
+            return float(m.group()) if m else None
+
+        name, util_s, mem_used_s, mem_total_s, temp_s, power_s = (
+            p.strip() for p in out.stdout.splitlines()[0].split(",")
+        )
+        util, mem_used, mem_total, temp = _num(util_s), _num(mem_used_s), _num(mem_total_s), _num(temp_s)
+        if util is None or mem_used is None or mem_total is None:
+            return None
+        return {
+            "name": name,
+            "utilization": int(util),
+            "mem_used": int(mem_used),
+            "mem_total": int(mem_total),
+            "temp": int(temp) if temp is not None else 0,
+            "power_w": _num(power_s),
+        }
+    except Exception:
+        return None
+
+
+@app.get("/system/stats")
+def system_stats():
+    """Live host telemetry: CPU / memory / GPU / temps / disk / net / battery."""
+    global _net_prev
+    now = time.monotonic()
+    net = psutil.net_io_counters()
+    net_rate = None
+    if _net_prev is not None:
+        dt = now - _net_prev[1]
+        if dt > 0:
+            net_rate = {
+                "down": max(0.0, (net.bytes_recv - _net_prev[0]) / dt),
+                "up": max(0.0, (net.bytes_sent - _net_prev[2]) / dt),
+            }
+    _net_prev = (net.bytes_recv, now, net.bytes_sent)
+
+    temps = {}
+    try:
+        st = psutil.sensors_temperatures() or {}
+        for label in ("coretemp", "k10temp", "cpu_thermal", "x86_pkg_temp", "acpitz"):
+            if st.get(label):
+                temps["cpu"] = max(f.current for f in st[label])
+                break
+    except Exception:
+        pass
+
+    battery = None
+    try:
+        b = psutil.sensors_battery()
+        if b is not None:
+            battery = {"percent": b.percent, "plugged": b.power_plugged}
+    except Exception:
+        pass
+
+    try:
+        load = list(os.getloadavg())
+    except Exception:
+        load = [0.0, 0.0, 0.0]
+
+    vm = psutil.virtual_memory()
+    du = psutil.disk_usage("/")
+    return {
+        "host": {
+            "hostname": platform.node(),
+            "system": platform.system(),
+            "release": platform.release(),
+            "cpu_model": platform.processor() or "",
+            "cores": os.cpu_count(),
+            "uptime_s": max(0.0, time.time() - psutil.boot_time()),
+        },
+        "cpu": {
+            "percent": psutil.cpu_percent(None),
+            "per_core": psutil.cpu_percent(None, percpu=True),
+            "load": load,
+        },
+        "memory": {
+            "percent": vm.percent,
+            "total": vm.total,
+            "used": vm.used,
+            "available": vm.available,
+        },
+        "gpu": _gpu_stats(),
+        "temps": temps,
+        "disk": {"percent": du.percent, "total": du.total, "used": du.used, "free": du.free},
+        "net": net_rate,
+        "battery": battery,
+    }
 
 
 @app.post("/chat", response_model=ChatResponse)
@@ -478,6 +622,11 @@ def _stream_generator(session_id: str, chunk_iter, is_realtime: bool, tts_enable
 
             if isinstance(chunk, dict) and "_actions" in chunk:
                 yield f"data: {json.dumps({'actions': chunk['_actions']})}\n\n"
+                yield from _yield_completed_audio()
+                continue
+
+            if isinstance(chunk, dict) and "_map" in chunk:
+                yield f"data: {json.dumps({'map': chunk['_map']})}\n\n"
                 yield from _yield_completed_audio()
                 continue
 
@@ -787,19 +936,43 @@ _frontend_dir = Path(__file__).resolve().parent.parent / "frontend"
 if _frontend_dir.exists():
     app.mount("/app", StaticFiles(directory=str(_frontend_dir), html=True), name="frontend")
 
+# Command Center — the org dashboard. Served as the MAIN page once built
+# (npm run build in dashboard/ produces this dist/).
+# Mounted LAST so every API route and the /app mount above take precedence;
+# it only catches what those did not (/, /assets/..., SPA paths).
+_command_center_dir = Path(__file__).resolve().parent.parent / "dashboard" / "dist"
 
-@app.get("/")
-async def root_redirect():
-    return RedirectResponse(url="/app/", status_code=302)
+if _command_center_dir.exists():
+    _cc_index = _command_center_dir / "index.html"
+
+    @app.get("/", include_in_schema=False)
+    async def _command_center_index():
+        # Routes take precedence over the mounts below. The entry HTML must
+        # never be browser-cached: if it is, the page keeps pointing at the
+        # PREVIOUS build's hashed bundle after every `npm run build` — the
+        # classic "I rebuilt but I still see the old behavior" bug. The
+        # hashed assets themselves are safe to cache (new name per build).
+        return FileResponse(_cc_index, headers={"Cache-Control": "no-cache"})
+
+    app.mount("/cc", StaticFiles(directory=str(_command_center_dir), html=True), name="command-center")
+    app.mount("/", StaticFiles(directory=str(_command_center_dir), html=True), name="command-center-main")
+else:
+    @app.get("/", include_in_schema=False)
+    async def root_redirect():
+        return RedirectResponse(url="/app/", status_code=302)
 
 
 def run():
+    # Silence uvicorn's access log — the dashboard polls /health and
+    # /system/stats every few seconds and their steady 200s drown the log.
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
         port=8000,
         reload=True,
-        log_level="info"
+        log_level="info",
+        access_log=False
     )
 
 

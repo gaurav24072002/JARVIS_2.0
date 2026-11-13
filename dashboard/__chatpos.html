@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>chatpos</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #05070d; }
+      body { display: flex; flex-direction: column; }
+      .fake-bar { flex: 0 0 auto; background: #0a1020; color: #5b6b8c; font: 11px monospace; padding: 0 12px; display: flex; align-items: center; }
+      /* the real app's .app is a grid; here stage just flexes to fill between bars */
+      .stage { position: relative; flex: 1 1 auto; min-height: 0; }
+    </style>
+    <script>
+      const fresh = location.search.includes("fresh");
+      const seedRaw = (location.search.match(/seed=([^&]+)/) || [])[1];
+      let seed = "";
+      try { seed = seedRaw ? JSON.parse(decodeURIComponent(seedRaw)) : ""; } catch (e) {}
+      try {
+        if (seed) localStorage.setItem("jarvis-widget-pos:conversation", JSON.stringify(seed));
+        else localStorage.removeItem("jarvis-widget-pos:conversation");
+      } catch (e) {}
+    </script>
+    <script type="module" src="/src/__chatpos_main.tsx"></script>
+  </head>
+  <body>
+    <div class="fake-bar" style="height:56px">TOPBAR (56px, like the real app)</div>
+    <div class="stage" id="stage"></div>
+    <div class="fake-bar" style="height:40px">STATUSBAR (40px, like the real app)</div>
+  </body>
+</html>

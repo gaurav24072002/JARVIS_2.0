@@ -61,7 +61,9 @@ browser (frontend/)                FastAPI (app/main.py)
 | `app/generate_thinking_audio.py` | Generates the "thinking" UI sounds (`frontend/audio/starter_*.mp3`) |
 | `download_model.py` | Downloads the local embedding model into `local_models/` |
 | `config.py` | All configuration (reads `.env`) |
-| `frontend/` | The web UI (vanilla JS + CSS) |
+| `frontend/` | The web UI (vanilla JS + CSS), served at `/app` |
+| `dashboard/` | The Command Center org dashboard (React + Vite), served as the main page at `/`. Build with `npm run build` |
+| `jarvis-ai-web-animation/` | Vendored MIT orb-animation React package the dashboard depends on (`file:` dep) |
 | `requirements.txt` | Python dependencies |
 
 ---

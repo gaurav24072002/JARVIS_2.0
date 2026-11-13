@@ -1609,6 +1609,9 @@ const ACTIVITY_STEPS = {
     routing:             { step: 4, label: 'Route selected' },
     tasks_executing:     { step: 0, label: 'Executing tasks' },
     tasks_completed:     { step: 0, label: 'Tasks completed' },
+    mcp_tool_selected:   { step: 0, label: 'MCP tool' },
+    mcp_tool_executed:   { step: 0, label: 'Tool result' },
+    mcp_tool_failed:     { step: 0, label: 'Tool error' },
     actions_emitted:     { step: 0, label: 'Actions sent' },
     vision_analyzing:    { step: 0, label: 'Analyzing image' },
     streaming_started:   { step: 5, label: 'Streaming response' },
@@ -1658,6 +1661,18 @@ function appendActivity(activity) {
     } else if (activity.event === 'actions_emitted') {
         detail = activity.message || 'Actions sent';
         item.classList.add('activity-sub');
+    } else if (activity.event === 'mcp_tool_selected') {
+        const who = activity.server ? activity.server.charAt(0).toUpperCase() + activity.server.slice(1) : 'MCP';
+        detail = `${who} — ${activity.intent || 'tool'}${activity.target ? ` (${activity.target})` : ''}`;
+        item.classList.add('activity-sub', 'route-task');
+    } else if (activity.event === 'mcp_tool_executed') {
+        const ms = activity.elapsed_ms;
+        const timing = ms != null ? ` (${ms < 1000 ? ms + ' ms' : (ms / 1000).toFixed(2) + ' s'})` : '';
+        detail = `${activity.server || 'mcp'}.${activity.tool || 'tool'}${activity.target ? ` (${activity.target})` : ''}${timing}`;
+        item.classList.add('activity-sub', 'route-task');
+    } else if (activity.event === 'mcp_tool_failed') {
+        detail = `${activity.server || 'mcp'}.${activity.tool || 'tool'}: ${activity.error || activity.summary || 'failed'}`;
+        item.classList.add('activity-sub', 'route-task');
     } else if (activity.event === 'vision_analyzing') {
         detail = activity.message || 'Analyzing image...';
         item.classList.add('activity-sub', 'route-vision');

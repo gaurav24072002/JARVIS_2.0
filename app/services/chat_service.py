@@ -11,7 +11,7 @@ from app.models import ChatMessage
 from app.services.llm_service import LlmService
 from app.services.realtime_service import RealtimeLlmService
 from app.services.brain_service import BrainService
-from app.services.decision_types import (CATEGORY_GENERAL, CATEGORY_REALTIME, CATEGORY_CAMERA, CATEGORY_TASK, CATEGORY_MIXED, HEAVY_INTENTS, INSTANT_INTENTS)
+from app.services.decision_types import (CATEGORY_GENERAL, CATEGORY_REALTIME, CATEGORY_CAMERA, CATEGORY_TASK, CATEGORY_MIXED, HEAVY_INTENTS, INSTANT_INTENTS, MCP_INTENTS, INTENT_TO_SERVER)
 from app.services.task_executor import TaskExecutor, TaskResponse
 from app.services.task_manager import TaskManager
 from app.services.vision_service import VisionService
@@ -381,8 +381,26 @@ class ChatService:
             instant_response = TaskResponse()
 
             if self.task_executor and instant_intents:
+                # Announce which MCP tool will handle each MCP-backed intent.
+                for intent_type, payload in instant_intents:
+                    if intent_type in MCP_INTENTS:
+                        server = INTENT_TO_SERVER.get(intent_type, "browser")
+                        target = (payload.get("city") or payload.get("email_query") or payload.get("site")
+                                  or payload.get("query") or payload.get("path") or payload.get("src")
+                                  or f"{payload.get('origin') or ''} to {payload.get('destination') or ''}".strip(" to")
+                                  or "")[:120]
+                        yield {"_activity": {"event": "mcp_tool_selected", "server": server,
+                                             "intent": intent_type, "target": target}}
                 yield {"_activity": {"event": "tasks_executing", "message": f"Running instant tasks..."}}
                 instant_response = self.task_executor.execute(instant_intents, chat_history)
+                # Per-call result events (ok or failed) for the activity feed.
+                for call in getattr(instant_response, "mcp_calls", []) or []:
+                    yield {"_activity": {"event": "mcp_tool_executed" if call.get("ok") else "mcp_tool_failed",
+                                         "server": call.get("server", ""), "tool": call.get("tool", ""),
+                                         "target": call.get("target", ""), "elapsed_ms": call.get("elapsed_ms", 0),
+                                         "error": call.get("error", ""), "summary": call.get("summary", "")}}
+                if getattr(instant_response, "map", None):
+                    yield {"_map": instant_response.map}
                 yield {"_activity": {"event": "tasks_completed", "message": "Instant tasks done"}}
 
                 has_instant_actions = (

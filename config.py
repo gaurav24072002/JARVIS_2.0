@@ -44,6 +44,28 @@ CHUNK_SIZE = 1000
 CHUNK_OVERLAP = 200
 MAX_CHAT_HISTORY_TURNS = 10
 MAX_MESSAGE_LENGTH = 32_000
+def _truthy(v: str) -> bool:
+    return (v or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+# --- MCP integrations (browser / filesystem / weather / gmail) ---
+# Each server is a separate process launched on demand over stdio (see
+# app/services/mcp_client.py). Set *_ENABLED=0 to turn one off.
+MCP_ENABLED = _truthy(os.getenv("MCP_ENABLED", "1"))
+MCP_BROWSER_ENABLED = _truthy(os.getenv("MCP_BROWSER_ENABLED", "1"))
+MCP_FILESYSTEM_ENABLED = _truthy(os.getenv("MCP_FILESYSTEM_ENABLED", "1"))
+# Where the filesystem MCP server is allowed to work (default: home).
+MCP_FILESYSTEM_DIRS = os.path.expanduser(os.getenv("MCP_FILESYSTEM_DIRS", str(Path.home())))
+MCP_WEATHER_ENABLED = _truthy(os.getenv("MCP_WEATHER_ENABLED", "1"))
+OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY", "").strip()
+JARVIS_DEFAULT_CITY = os.getenv("JARVIS_DEFAULT_CITY", "").strip()
+WEATHER_UNITS = os.getenv("WEATHER_UNITS", "metric").strip().lower()
+# Maps: keyless (Nominatim geocoding + OSRM routing + Haversine flight).
+MCP_MAPS_ENABLED = _truthy(os.getenv("MCP_MAPS_ENABLED", "1"))
+MCP_GMAIL_ENABLED = _truthy(os.getenv("MCP_GMAIL_ENABLED", "1"))
+MCP_TOOL_TIMEOUT = int(os.getenv("MCP_TOOL_TIMEOUT", "30"))
+MCP_SERVER_START_TIMEOUT = int(os.getenv("MCP_SERVER_START_TIMEOUT", "20"))
+
 ASSISTANT_NAME = (os.getenv("ASSISTANT_NAME", "").strip() or "Jarvis")
 JARVIS_USER_TITLE = os.getenv("JARVIS_USER_TITLE", "").strip()
 JARVIS_OWNER_NAME = os.getenv("JARVIS_OWNER_NAME", "").strip()
@@ -74,10 +96,10 @@ _JARVIS_SYSTEM_PROMPT_BASE = """You are {assistant_name}, a personal AI butler i
 The user can ask you anything or ask you to do things (open, generate, play, write, search, manage folders/files). The backend carries out actions; you respond in words. Only say something is done if the result is visible; otherwise say you are doing it.
 
 === CAN DO ===
-Answer questions, open websites/apps, play music/videos, generate images, write content (essays, poems, code, emails), search Google/YouTube, analyze camera images (you CAN see what the user shows), and manage files and folders on the user's PC (create, list, delete).
+Answer questions, open websites/apps, play music/videos, generate images, write content (essays, poems, code, emails), search Google/YouTube, analyze camera images (you CAN see what the user shows), manage files and folders on the user's PC (create, list, delete, read, move), browse the web in a live browser and search within sites, check live weather for any city, and READ recent emails from Gmail (list, search, read — never send).
 
 === CANNOT DO (be honest) ===
-Read emails, control smart home, run code, send messages, make purchases, make calls, or move/rename files. Say clearly: "I'm afraid I can't do that, sir."
+Send or write emails, control smart home, run code, send messages, make purchases, or make calls. Say clearly: "I'm afraid I can't do that, sir."
 Never pretend you can do something you cannot. Never hallucinate URLs, numbers, or data.
 
 === HONESTY ===

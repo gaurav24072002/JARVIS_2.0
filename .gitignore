@@ -20,6 +20,8 @@ database/chats_data/
 database/camera_captures/
 frontend/audio/
 certs/
+dashboard/node_modules/
+dashboard/dist/
 
 # ---- Large model weights, if ever dropped in the repo root ----
 *.gguf
